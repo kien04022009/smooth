@@ -771,6 +771,36 @@ impl App {
                     util::run(&util::explorer(), "", false);
                 }
             }),
+            Act::PhoneTab(t) => {
+                self.st.phone_tab = t;
+                self.dirty |= topic::VIEW;
+            }
+            Act::PhoneDevice(i) => {
+                self.st.phone_device = i;
+                self.dirty |= topic::VIEW;
+            }
+            Act::PhoneOtpOnly(on) => {
+                self.st.phone_otp_only = on;
+                self.dirty |= topic::VIEW;
+            }
+            Act::PhoneOpen => {
+                self.close(false);
+                util::thread("phone", || {
+                    util::open_phone_link();
+                });
+            }
+            Act::PhoneSettings => {
+                self.close(false);
+                util::thread("phone-cfg", || {
+                    util::open("ms-settings:mobile-devices");
+                });
+            }
+            Act::PhoneRefresh => {
+                let _ = self.to.net.send(net::Cmd::Devices);
+                let _ = self.to.net.send(net::Cmd::Refresh);
+                self.to.notes(notify::Cmd::Look);
+                self.dirty |= topic::NET | topic::NOTES;
+            }
         }
         if done {
             self.leave_menu();

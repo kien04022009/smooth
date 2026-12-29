@@ -2827,6 +2827,11 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Phone) => {
+                let _ = self.to.net.send(net::Cmd::Devices);
+                let _ = self.to.net.send(net::Cmd::Refresh);
+                self.to.notes(notify::Cmd::Look);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();

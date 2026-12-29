@@ -420,6 +420,11 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
+/// Opens Microsoft Phone Link when registered, otherwise Windows Mobile Devices settings.
+pub fn open_phone_link() -> bool {
+    let has_protocol = reg_text(HKEY_CLASSES_ROOT, "ms-phone", "").is_some() || reg_text(HKEY_CURRENT_USER, r"Software\Classes\ms-phone", "").is_some();
+    open(if has_protocol { "ms-phone:" } else { "ms-settings:mobile-devices" })
+}
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {

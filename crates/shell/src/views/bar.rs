@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PhoneShows, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -147,6 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Phone => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -225,6 +226,24 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Phone => {
+            let mut parts: Vec<String> = vec![];
+            if let Some(d) = smooth_core::phone::pick_device(&st.net.devices, st.phone_device) {
+                parts.push(d.name.clone());
+                parts.push(if d.connected { tr("Connected") } else { tr("Offline") }.into());
+                if let Some(b) = d.battery {
+                    parts.push(smooth_core::i18n::percent(b as u32));
+                }
+            } else {
+                parts.push(tr("Phone Link").into());
+                parts.push(tr("Offline").into());
+            }
+            let alerts = st.notes.iter().filter(|n| smooth_core::phone::is_phone_note(&n.app, &n.title)).count();
+            if alerts > 0 {
+                parts.push(plural(alerts as u64, "notification", "notifications"));
+            }
+            parts.join(comma())
+        }
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -257,6 +276,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Phone => w("Phone Link"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -918,6 +938,49 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             for (i, level) in week.into_iter().enumerate() {
                 f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
                 f.gap(if i < 6 { 3.0 } else { 0.0 });
+            }
+        }
+        Island::Phone => {
+            let dev = smooth_core::phone::pick_device(&st.net.devices, st.phone_device);
+            let connected = dev.is_some_and(|d| d.connected);
+            let batt = dev.and_then(|d| d.battery);
+            let has_alert = st.notes.iter().any(|n| smooth_core::phone::is_phone_note(&n.app, &n.title));
+            let ring_col = match batt {
+                Some(b) if b <= 15 => c.bad,
+                Some(b) if b <= 25 => c.warn,
+                Some(_) if connected => c.dim,
+                _ => c.track,
+            };
+            let fill = batt.map_or(0.0, |b| b as f32 / 100.0);
+            let glyph_col = if connected { c.text } else { c.dim };
+            if f.down {
+                f.gap(3.0);
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 10.6, 2.3, fill, ring_col, c.track);
+                    ui.p.icon(g::PHONE, r.center(12.0, 12.0), 11.0, glyph_col);
+                    if has_alert {
+                        ui.p.circle(r.right() - 3.0, r.y + 3.0, 3.0, c.warn);
+                    }
+                });
+                if let Some(b) = batt.filter(|_| st.cfg.bar.phone == PhoneShows::Percent) {
+                    f.gap(2.0);
+                    f.text(&smooth_core::i18n::percent(b as u32), 11.5, 600, if b <= 20 { ring_col } else { c.text });
+                }
+                f.gap(3.0);
+            } else {
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 10.6, 2.3, fill, ring_col, c.track);
+                    ui.p.icon(g::PHONE, r.center(12.0, 12.0), 11.0, glyph_col);
+                    if has_alert {
+                        ui.p.circle(r.right() - 3.0, r.y + 3.0, 3.0, c.warn);
+                    }
+                });
+                if st.cfg.bar.phone == PhoneShows::Percent {
+                    if let Some(b) = batt {
+                        f.gap(7.0);
+                        f.text(&smooth_core::i18n::percent(b as u32), 12.5, 600, if b <= 20 { ring_col } else { c.dim });
+                    }
+                }
             }
         }
         // Only the app used most, and the hours above the minutes.

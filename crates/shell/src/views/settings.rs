@@ -325,6 +325,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
+        Island::Phone => tr("Phone Link"),
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -809,6 +810,9 @@ fn islands(l: &mut List) {
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        }
+        if i == Island::Phone && now.is_some() {
+            l.pick(tr("On the phone island"), "", picks!(cfg.bar.phone, bar.phone; tr("Ring") => PhoneShows::Ring, tr("Ring and percentage") => PhoneShows::Percent));
         }
     }
     // On an upright bar there is only room for the compact form.

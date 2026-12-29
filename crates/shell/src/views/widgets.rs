@@ -3,6 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Showing, Units};
+use smooth_core::phone::{is_phone_note, otp_in, phone_devices, pick_device, PhoneTab};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -44,6 +45,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
+            Island::Phone => (416.0, 500.0f32.min(max)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
@@ -71,6 +73,231 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
     title(ui, &mut t, s, right);
     *a = rect(a.x, t.y, a.w, t.h);
+}
+
+fn phone_tile(ui: &mut Ui, r: Rect, glyph: char, label: &str, sub: &str, on: bool, act: Act) {
+    if on {
+        ui.plate(r, 14.0, ui.c.accent.alpha(0.18));
+        ui.p.stroke(r.inset(0.5, 0.5), 13.5, 1.0, ui.c.accent.alpha(0.55));
+    } else {
+        ui.plate(r, 14.0, ui.c.card);
+    }
+    let fg = if on { ui.c.accent } else { ui.c.text };
+    ui.p.icon(glyph, rect(r.x, r.y + 8.0, r.w, 18.0), 15.0, fg);
+    ui.center(label, rect(r.x + 6.0, r.y + 28.0, r.w - 12.0, 16.0), 12.0, 600, ui.c.text);
+    ui.center(sub, rect(r.x + 6.0, r.y + 44.0, r.w - 12.0, 15.0), 11.0, 400, if on { ui.c.accent } else { ui.c.faint });
+    ui.spot(r, label, 14.0, act);
+}
+
+fn phone(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let phones = phone_devices(&st.net.devices);
+    let active = pick_device(&st.net.devices, st.phone_device);
+    let connected = active.is_some_and(|d| d.connected);
+    let alerts: Vec<_> = st.notes.iter().filter(|n| is_phone_note(&n.app, &n.title)).collect();
+
+    // Header
+    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::REFRESH, tr("Refresh"), Act::PhoneRefresh);
+    let mut head = rect(a.x, a.y, a.w - 34.0, a.h);
+    let status = if connected { tr("Connected") } else { tr("Offline") };
+    title(ui, &mut head, tr("Phone Link"), status);
+    a = rect(a.x, head.y, a.w, head.h);
+    a.cut_top(2.0);
+
+    // Footer reserved early so tabs never crowd it
+    let foot = a.cut_bottom(32.0);
+    a.cut_bottom(8.0);
+    let [f_open, f_cfg] = foot.columns(2, 8.0).try_into().unwrap();
+    ui.button(f_open, Some(g::PHONE), tr("Open Phone Link"), Kind::Normal, Act::PhoneOpen);
+    ui.button(f_cfg, Some(g::SETTINGS), tr("Mobile devices"), Kind::Quiet, Act::PhoneSettings);
+
+    // Hero Device Card
+    let hero_h = if phones.len() > 1 { 114.0 } else { 80.0 };
+    let hero = a.cut_top(hero_h);
+    a.cut_top(10.0);
+    ui.card(hero);
+    let mut hq = hero.inset(14.0, 12.0);
+    let mut top_row = hq.cut_top(54.0);
+    let ring_box = top_row.cut_right(52.0);
+    let batt = active.and_then(|d| d.battery);
+    let ring_col = match batt {
+        Some(b) if b <= 15 => c.bad,
+        Some(b) if b <= 25 => c.warn,
+        Some(_) if connected => c.good,
+        _ => c.track,
+    };
+    ui.p.ring(ring_box.cx(), ring_box.cy(), 21.0, 2.6, batt.map_or(0.0, |b| b as f32 / 100.0), ring_col, c.track);
+    let pct_text = batt.map_or_else(|| "—".into(), |b| smooth_core::i18n::percent(b as u32));
+    ui.center(&pct_text, ring_box, 12.0, 600, if batt.is_some() { c.text } else { c.faint });
+
+    let badge = top_row.cut_left(40.0).center(38.0, 38.0);
+    ui.plate(badge, 12.0, if connected { c.accent.alpha(0.18) } else { c.track });
+    ui.p.icon(g::PHONE, badge, 18.0, if connected { c.accent } else { c.dim });
+    top_row.cut_left(10.0);
+
+    let name_line = top_row.cut_top(22.0);
+    ui.p.circle(name_line.x + 4.0, name_line.cy(), 3.8, if connected { c.good } else { c.faint });
+    let name_text = active.map_or_else(|| tr("No paired phones found"), |d| d.name.as_str());
+    ui.text(name_text, rect(name_line.x + 14.0, name_line.y, name_line.w - 16.0, name_line.h), 13.5, 600, c.text);
+
+    let bt_txt = if st.net.bluetooth == Some(true) { "BT On" } else { "BT Off" };
+    let net_txt = if st.net.name.is_empty() { tr("Offline") } else { &st.net.name };
+    let sub_line = if st.net.hotspot == Some(true) {
+        format!("{bt_txt} · {net_txt} · {}", tr("Hotspot"))
+    } else {
+        format!("{bt_txt} · {net_txt}")
+    };
+    ui.text(&sub_line, top_row.inset(0.0, 2.0), 11.5, 400, c.dim);
+
+    if phones.len() > 1 {
+        hq.cut_top(6.0);
+        let sw_row = hq.cut_top(28.0);
+        let items: Vec<(String, bool, Act)> = phones
+            .iter()
+            .take(3)
+            .enumerate()
+            .map(|(idx, d)| {
+                let short: String = d.name.chars().take(12).collect();
+                let label = match d.battery {
+                    Some(b) => format!("{short} · {}", smooth_core::i18n::percent(b as u32)),
+                    None => short,
+                };
+                let is_sel = active.is_some_and(|cur| cur.name == d.name && cur.container == d.container);
+                (label, is_sel, Act::PhoneDevice(idx))
+            })
+            .collect();
+        ui.segments(sw_row, &items);
+    }
+
+    // 3-Tab Segmented Switcher
+    let alert_tab = if alerts.is_empty() { tr("Notifications").into() } else { format!("{} ({})", tr("Notifications"), alerts.len()) };
+    let tab_bar = a.cut_top(34.0);
+    a.cut_top(10.0);
+    ui.segments(
+        tab_bar,
+        &[
+            (tr("Overview").into(), st.phone_tab == PhoneTab::Overview, Act::PhoneTab(PhoneTab::Overview)),
+            (alert_tab, st.phone_tab == PhoneTab::Alerts, Act::PhoneTab(PhoneTab::Alerts)),
+            (tr("Devices").into(), st.phone_tab == PhoneTab::Devices, Act::PhoneTab(PhoneTab::Devices)),
+        ],
+    );
+
+    match st.phone_tab {
+        PhoneTab::Overview => {
+            // 3x2 Quick Control Tiles
+            let bt_on = st.net.bluetooth == Some(true);
+            let hs_on = st.net.hotspot == Some(true);
+            let dnd_on = st.cfg.alerts.do_not_disturb;
+            let row1 = a.cut_top(66.0).columns(3, 8.0);
+            a.cut_top(8.0);
+            let row2 = a.cut_top(66.0).columns(3, 8.0);
+            a.cut_top(12.0);
+            phone_tile(ui, row1[0], g::PHONE, tr("Phone Link"), tr("Open"), false, Act::PhoneOpen);
+            phone_tile(ui, row1[1], g::LINK, tr("Cross Device"), tr("Settings"), false, Act::PhoneSettings);
+            phone_tile(ui, row1[2], g::HOTSPOT, tr("Hotspot"), if hs_on { tr("On") } else { tr("Off") }, hs_on, Act::Hotspot(!hs_on));
+            phone_tile(ui, row2[0], g::BLUETOOTH, tr("Bluetooth"), if bt_on { tr("On") } else { tr("Off") }, bt_on, Act::Bluetooth(!bt_on));
+            phone_tile(ui, row2[1], g::MOON, tr("Do not disturb"), if dnd_on { tr("On") } else { tr("Off") }, dnd_on, Act::Set(std::rc::Rc::new(move |cfg| cfg.alerts.do_not_disturb = !dnd_on)));
+            phone_tile(ui, row2[2], g::PASTE, tr("Clipboard"), tr("Open"), false, Act::Open(What::Clips));
+
+            // Latest Phone Alert / OTP Card
+            let card_r = a.cut_top(74.0);
+            ui.card(card_r);
+            let mut cq = card_r.inset(14.0, 12.0);
+            if let Some(n) = alerts.first() {
+                let code = otp_in(&n.title, &n.body);
+                if let Some(code) = &code {
+                    let btn = cq.cut_right(76.0).center(74.0, 30.0);
+                    ui.button(btn, Some(g::COPY), tr("Copy"), Kind::Primary, Act::Copy(code.clone()));
+                }
+                let mut t = cq.cut_top(20.0);
+                ui.p.circle(t.x + 4.0, t.cy(), 3.2, if code.is_some() { c.warn } else { c.accent });
+                t.cut_left(12.0);
+                ui.text(&format!("{} · {}", n.app, n.title), t, 12.5, 600, c.text);
+                ui.text(&n.body, cq.inset(0.0, 2.0), 12.0, 400, c.dim);
+            } else {
+                ui.text(tr("No phone notifications"), cq.cut_top(22.0), 12.5, 600, c.dim);
+                let hint = if active.is_none() { tr("Pair a phone in Windows Bluetooth or Phone Link") } else { tr("Connected") };
+                ui.text(hint, cq, 11.5, 400, c.faint);
+            }
+        }
+        PhoneTab::Alerts => {
+            let mut bar = a.cut_top(28.0);
+            a.cut_top(8.0);
+            let ids: Vec<u32> = alerts.iter().map(|n| n.id).collect();
+            if !ids.is_empty() {
+                ui.button(bar.cut_right(116.0), None, tr("Clear phone alerts"), Kind::Quiet, Act::NotesDismiss(ids));
+            }
+            let f_row = bar.cut_left(156.0);
+            ui.segments(
+                f_row,
+                &[
+                    (tr("All").into(), !st.phone_otp_only, Act::PhoneOtpOnly(false)),
+                    (tr("OTP only").into(), st.phone_otp_only, Act::PhoneOtpOnly(true)),
+                ],
+            );
+
+            let shown: Vec<_> = alerts
+                .iter()
+                .filter(|n| !st.phone_otp_only || otp_in(&n.title, &n.body).is_some())
+                .take(4)
+                .copied()
+                .collect();
+            if shown.is_empty() {
+                ui.empty(a, g::BELL, tr("No phone notifications"), tr("Sync"));
+                return;
+            }
+            for n in shown {
+                let row = a.cut_top(52.0).inset(0.0, 3.0);
+                ui.card(row);
+                let mut rq = row.inset(12.0, 6.0);
+                let dismiss_r = rq.cut_right(24.0).center(22.0, 22.0);
+                ui.icon_button(dismiss_r, g::CLOSE, tr("Close"), Act::NoteDismiss(n.id));
+                let code = otp_in(&n.title, &n.body);
+                if let Some(code) = &code {
+                    let cp = rq.cut_right(62.0).center(58.0, 26.0);
+                    ui.button(cp, None, tr("Copy"), Kind::Primary, Act::Copy(code.clone()));
+                }
+                ui.text(&format!("{} · {}", n.app, n.title), rq.cut_top(18.0), 12.0, 600, c.text);
+                ui.text(&n.body, rq, 11.5, 400, c.dim);
+                ui.spot(rect(row.x, row.y, rq.right() - row.x, row.h), &n.title, 12.0, Act::NoteOpen(n.id));
+            }
+        }
+        PhoneTab::Devices => {
+            let mut devs: Vec<_> = st.net.devices.iter().collect();
+            devs.sort_by_key(|d| (!smooth_core::phone::is_phone_device(d), !d.connected, d.name.to_lowercase()));
+            for d in devs.iter().take(4) {
+                let row = a.cut_top(42.0).inset(0.0, 2.0);
+                ui.card(row);
+                let mut rq = row.inset(12.0, 6.0);
+                let glyph = if smooth_core::phone::is_phone_device(d) { g::PHONE } else { g::BLUETOOTH };
+                ui.p.icon(glyph, rq.cut_left(20.0), 14.0, if d.connected { c.accent } else { c.dim });
+                rq.cut_left(8.0);
+                if let Some(b) = d.battery {
+                    let rb = rq.cut_right(36.0);
+                    ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, if b <= 20 { c.bad } else { c.dim });
+                }
+                ui.p.circle(rq.x + 4.0, rq.cy(), 3.0, if d.connected { c.good } else { c.faint });
+                rq.cut_left(12.0);
+                ui.text(&d.name, rq, 12.5, 600, c.text);
+            }
+            a.cut_top(8.0);
+            if let Some(item) = st.stash.items.first() {
+                let clip = a.cut_top(52.0);
+                ui.card(clip);
+                let mut cq = clip.inset(12.0, 8.0);
+                let preview = {
+                    let l = item.line();
+                    if l.is_empty() { tr("Clipboard").into() } else { l }
+                };
+                ui.text(tr("Latest clipboard"), cq.cut_top(16.0), 11.5, 600, c.dim);
+                ui.text(&preview, cq, 12.0, 400, c.text);
+                ui.spot(clip, tr("Clipboard"), 14.0, Act::Open(What::Clips));
+            }
+            if devs.is_empty() {
+                ui.empty(a, g::BLUETOOTH, tr("No paired phones found"), tr("Pair a phone in Windows Bluetooth or Phone Link"));
+            }
+        }
+    }
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -160,6 +387,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Phone => phone(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");

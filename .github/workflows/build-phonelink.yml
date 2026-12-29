@@ -1,0 +1,55 @@
+name: build-phonelink
+on:
+  push:
+    branches: [phonelink]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  RUSTFLAGS: -Dwarnings -Ctarget-feature=+crt-static
+  TAG: v0.7.1-phonelink
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
+      - name: Clippy, tests, and release build
+        run: |
+          set -o pipefail
+          : > build.log
+          cargo clippy --workspace --all-targets --locked 2>&1 | tee -a build.log
+          cargo test --workspace --locked 2>&1 | tee -a build.log
+          cargo build --release --locked -p smooth-shell 2>&1 | tee -a build.log
+      - name: Verify executable
+        run: |
+          target/release/smooth.exe --version
+          ! grep -aqi vcruntime140 target/release/smooth.exe
+          mkdir -p out
+          cp target/release/smooth.exe out/smooth.exe
+          (cd out && sha256sum -t smooth.exe > SHA256SUMS.txt)
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" --yes || true
+          git tag -f "$TAG"
+          git push -f origin "$TAG"
+          gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt \
+            --title "Smooth 0.7.1 + Phone Link" \
+            --notes "Custom build of Smooth v0.7.1 with native Phone Link island (Island::Phone)."
+      - name: Report build failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAIL="$(tail -n 120 build.log 2>/dev/null || echo 'no build.log')"
+          BODY="$(printf '```text\n%s\n```\n' "$TAIL")"
+          gh issue create --title "PhoneLink build failure (${GITHUB_SHA::7})" --body "$BODY" || true

@@ -117,6 +117,10 @@ choice!(
     Scrolling { Volume, Desktops }
 );
 choice!(
+    /// What the phone link island shows next to its icon.
+    PhoneShows { Ring, Percent }
+);
+choice!(
     /// When the status island names the language of the keyboard. `Auto`: when there is something to choose from.
     Shows { Auto, Always, Never }
 );
@@ -222,6 +226,7 @@ pub enum Island {
     Network,
     Ai,
     Github,
+    Phone,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -241,6 +246,7 @@ impl Island {
         Island::Network,
         Island::Ai,
         Island::Github,
+        Island::Phone,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -534,6 +540,7 @@ pub struct Bar {
     pub desktops: Desks,
     pub scrolling: Scrolling,
     pub gpu: GpuShows,
+    pub phone: PhoneShows,
     /// The name of the graphics card to measure. Empty is the busiest one.
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -1171,6 +1178,7 @@ impl Default for Bar {
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,
+            phone: PhoneShows::Percent,
             card: String::new(),
             pins: None,
             hidden_apps: vec![],

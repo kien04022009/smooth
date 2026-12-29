@@ -399,6 +399,12 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    PhoneTab(smooth_core::phone::PhoneTab),
+    PhoneDevice(usize),
+    PhoneOtpOnly(bool),
+    PhoneOpen,
+    PhoneSettings,
+    PhoneRefresh,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -793,6 +799,9 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    pub phone_tab: smooth_core::phone::PhoneTab,
+    pub phone_device: usize,
+    pub phone_otp_only: bool,
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +981,9 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            phone_tab: smooth_core::phone::PhoneTab::Overview,
+            phone_device: 0,
+            phone_otp_only: false,
         }
     }
     /// Whether things move, or are where they belong at once.
