@@ -971,3 +971,5 @@ Latest clipboard = Latest clipboard
 Clear phone alerts = Clear phone alerts
 Mobile devices = Mobile devices
 Sync = Sync
+Phone Link = Phone Link
+Bluetooth = Bluetooth

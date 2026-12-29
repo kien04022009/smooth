@@ -967,3 +967,5 @@ Latest clipboard = Bảng tạm mới nhất
 Clear phone alerts = Xóa thông báo
 Mobile devices = Thiết bị di động
 Sync = Đồng bộ
+Phone Link = Phone Link
+Bluetooth = Bluetooth

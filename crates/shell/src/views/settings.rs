@@ -392,6 +392,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.gpu",
             "bar.card",
             "bar.desktops",
+            "bar.phone",
             "bar.tray_arrow",
             "status.seconds",
             "status.date",
