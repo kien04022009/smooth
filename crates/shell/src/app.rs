@@ -1063,7 +1063,7 @@ impl App {
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
-                    Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
+                    Some(What::Quick(Quick::Bluetooth)) | Some(What::Widget(Island::Phone)) => net::Cmd::Devices,
                     _ => return,
                 };
                 let _ = self.to.net.send(cmd);
@@ -1384,12 +1384,13 @@ impl App {
     }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let phone = self.shows(|i| i == Island::Phone);
+        let on = (self.st.cfg.status.devices || phone) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if on && (self.shows(|i| i == Island::Status) || phone) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);

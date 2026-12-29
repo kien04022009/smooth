@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Showing, Units};
-use smooth_core::phone::{is_phone_note, otp_in, phone_devices, pick_device, PhoneTab};
+use smooth_core::phone::{is_phone_device, is_phone_note, otp_in, pick_phone, resolve_phones, PhoneTab};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -91,9 +91,9 @@ fn phone_tile(ui: &mut Ui, r: Rect, glyph: char, label: &str, sub: &str, on: boo
 
 fn phone(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let phones = phone_devices(&st.net.devices);
-    let active = pick_device(&st.net.devices, st.phone_device);
-    let connected = active.is_some_and(|d| d.connected);
+    let phones = resolve_phones(&st.net.phones, &st.net.devices);
+    let active = pick_phone(&st.net.phones, &st.net.devices, st.phone_device);
+    let connected = active.as_ref().is_some_and(|d| d.connected);
     let alerts: Vec<_> = st.notes.iter().filter(|n| is_phone_note(&n.app, &n.title)).collect();
 
     // Header
@@ -119,16 +119,23 @@ fn phone(ui: &mut Ui, mut a: Rect) {
     let mut hq = hero.inset(14.0, 12.0);
     let mut top_row = hq.cut_top(54.0);
     let ring_box = top_row.cut_right(52.0);
-    let batt = active.and_then(|d| d.battery);
-    let ring_col = match batt {
-        Some(b) if b <= 15 => c.bad,
-        Some(b) if b <= 25 => c.warn,
-        Some(_) if connected => c.good,
-        _ => c.track,
+    let batt = active.as_ref().and_then(|d| d.battery);
+    let (ring_col, fill) = match batt {
+        Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
+        Some(b) if b <= 25 => (c.warn, b as f32 / 100.0),
+        Some(b) if connected => (c.good, b as f32 / 100.0),
+        Some(b) => (c.track, b as f32 / 100.0),
+        None if connected => (c.good, 1.0),
+        None => (c.track, 0.0),
     };
-    ui.p.ring(ring_box.cx(), ring_box.cy(), 21.0, 2.6, batt.map_or(0.0, |b| b as f32 / 100.0), ring_col, c.track);
-    let pct_text = batt.map_or_else(|| "—".into(), |b| smooth_core::i18n::percent(b as u32));
-    ui.center(&pct_text, ring_box, 12.0, 600, if batt.is_some() { c.text } else { c.faint });
+    ui.p.ring(ring_box.cx(), ring_box.cy(), 21.0, 2.6, fill, ring_col, c.track);
+    if let Some(b) = batt {
+        ui.center(&smooth_core::i18n::percent(b as u32), ring_box, 12.0, 600, c.text);
+    } else if connected {
+        ui.p.icon(g::LINK, ring_box, 15.0, c.good);
+    } else {
+        ui.center("—", ring_box, 12.0, 600, c.faint);
+    }
 
     let badge = top_row.cut_left(40.0).center(38.0, 38.0);
     ui.plate(badge, 12.0, if connected { c.accent.alpha(0.18) } else { c.track });
@@ -137,15 +144,16 @@ fn phone(ui: &mut Ui, mut a: Rect) {
 
     let name_line = top_row.cut_top(22.0);
     ui.p.circle(name_line.x + 4.0, name_line.cy(), 3.8, if connected { c.good } else { c.faint });
-    let name_text = active.map_or_else(|| tr("No paired phones found"), |d| d.name.as_str());
+    let name_text = active.as_ref().map_or_else(|| tr("No paired phones found"), |d| d.name.as_str());
     ui.text(name_text, rect(name_line.x + 14.0, name_line.y, name_line.w - 16.0, name_line.h), 13.5, 600, c.text);
 
     let bt_txt = if st.net.bluetooth == Some(true) { "BT On" } else { "BT Off" };
     let net_txt = if st.net.name.is_empty() { tr("Offline") } else { &st.net.name };
+    let lead = active.as_ref().map(|d| d.subtitle.as_str()).filter(|s| !s.is_empty()).unwrap_or(bt_txt);
     let sub_line = if st.net.hotspot == Some(true) {
-        format!("{bt_txt} · {net_txt} · {}", tr("Hotspot"))
+        format!("{lead} · {net_txt} · {}", tr("Hotspot"))
     } else {
-        format!("{bt_txt} · {net_txt}")
+        format!("{lead} · {net_txt}")
     };
     ui.text(&sub_line, top_row.inset(0.0, 2.0), 11.5, 400, c.dim);
 
@@ -162,7 +170,7 @@ fn phone(ui: &mut Ui, mut a: Rect) {
                     Some(b) => format!("{short} · {}", smooth_core::i18n::percent(b as u32)),
                     None => short,
                 };
-                let is_sel = active.is_some_and(|cur| cur.name == d.name && cur.container == d.container);
+                let is_sel = active.as_ref().is_some_and(|cur| cur.name == d.name && cur.container == d.container);
                 (label, is_sel, Act::PhoneDevice(idx))
             })
             .collect();
@@ -263,22 +271,44 @@ fn phone(ui: &mut Ui, mut a: Rect) {
             }
         }
         PhoneTab::Devices => {
-            let mut devs: Vec<_> = st.net.devices.iter().collect();
-            devs.sort_by_key(|d| (!smooth_core::phone::is_phone_device(d), !d.connected, d.name.to_lowercase()));
-            for d in devs.iter().take(4) {
+            let mut rows = 0usize;
+            for d in phones.iter().take(4) {
                 let row = a.cut_top(42.0).inset(0.0, 2.0);
                 ui.card(row);
                 let mut rq = row.inset(12.0, 6.0);
-                let glyph = if smooth_core::phone::is_phone_device(d) { g::PHONE } else { g::BLUETOOTH };
-                ui.p.icon(glyph, rq.cut_left(20.0), 14.0, if d.connected { c.accent } else { c.dim });
+                ui.p.icon(g::PHONE, rq.cut_left(20.0), 14.0, if d.connected { c.accent } else { c.dim });
                 rq.cut_left(8.0);
                 if let Some(b) = d.battery {
                     let rb = rq.cut_right(36.0);
                     ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, if b <= 20 { c.bad } else { c.dim });
+                } else {
+                    let tag = if d.via_cross_device { "Cross Device" } else { "BT" };
+                    let rb = rq.cut_right(82.0);
+                    ui.right(tag, rb, 11.0, 400, c.faint);
                 }
                 ui.p.circle(rq.x + 4.0, rq.cy(), 3.0, if d.connected { c.good } else { c.faint });
                 rq.cut_left(12.0);
                 ui.text(&d.name, rq, 12.5, 600, c.text);
+                rows += 1;
+            }
+            if rows < 4 {
+                let mut others: Vec<_> = st.net.devices.iter().filter(|d| !is_phone_device(d)).collect();
+                others.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
+                for d in others.into_iter().take(4 - rows) {
+                    let row = a.cut_top(42.0).inset(0.0, 2.0);
+                    ui.card(row);
+                    let mut rq = row.inset(12.0, 6.0);
+                    ui.p.icon(g::BLUETOOTH, rq.cut_left(20.0), 14.0, if d.connected { c.accent } else { c.dim });
+                    rq.cut_left(8.0);
+                    if let Some(b) = d.battery {
+                        let rb = rq.cut_right(36.0);
+                        ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, if b <= 20 { c.bad } else { c.dim });
+                    }
+                    ui.p.circle(rq.x + 4.0, rq.cy(), 3.0, if d.connected { c.good } else { c.faint });
+                    rq.cut_left(12.0);
+                    ui.text(&d.name, rq, 12.5, 600, c.text);
+                    rows += 1;
+                }
             }
             a.cut_top(8.0);
             if let Some(item) = st.stash.items.first() {
@@ -293,7 +323,7 @@ fn phone(ui: &mut Ui, mut a: Rect) {
                 ui.text(&preview, cq, 12.0, 400, c.text);
                 ui.spot(clip, tr("Clipboard"), 14.0, Act::Open(What::Clips));
             }
-            if devs.is_empty() {
+            if rows == 0 {
                 ui.empty(a, g::BLUETOOTH, tr("No paired phones found"), tr("Pair a phone in Windows Bluetooth or Phone Link"));
             }
         }

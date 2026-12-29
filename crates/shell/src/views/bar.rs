@@ -228,9 +228,12 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Phone => {
             let mut parts: Vec<String> = vec![];
-            if let Some(d) = smooth_core::phone::pick_device(&st.net.devices, st.phone_device) {
-                parts.push(d.name.clone());
+            if let Some(d) = smooth_core::phone::pick_phone(&st.net.phones, &st.net.devices, st.phone_device) {
+                parts.push(d.name);
                 parts.push(if d.connected { tr("Connected") } else { tr("Offline") }.into());
+                if !d.subtitle.is_empty() {
+                    parts.push(d.subtitle);
+                }
                 if let Some(b) = d.battery {
                     parts.push(smooth_core::i18n::percent(b as u32));
                 }
@@ -941,17 +944,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Phone => {
-            let dev = smooth_core::phone::pick_device(&st.net.devices, st.phone_device);
-            let connected = dev.is_some_and(|d| d.connected);
-            let batt = dev.and_then(|d| d.battery);
+            let dev = smooth_core::phone::pick_phone(&st.net.phones, &st.net.devices, st.phone_device);
+            let connected = dev.as_ref().is_some_and(|d| d.connected);
+            let batt = dev.as_ref().and_then(|d| d.battery);
             let has_alert = st.notes.iter().any(|n| smooth_core::phone::is_phone_note(&n.app, &n.title));
-            let ring_col = match batt {
-                Some(b) if b <= 15 => c.bad,
-                Some(b) if b <= 25 => c.warn,
-                Some(_) if connected => c.dim,
-                _ => c.track,
+            let (ring_col, fill) = match batt {
+                Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
+                Some(b) if b <= 25 => (c.warn, b as f32 / 100.0),
+                Some(b) if connected => (c.dim, b as f32 / 100.0),
+                Some(b) => (c.track, b as f32 / 100.0),
+                None if connected => (c.good.alpha(0.75), 1.0),
+                None => (c.track, 0.0),
             };
-            let fill = batt.map_or(0.0, |b| b as f32 / 100.0);
+            let live_dot = batt.is_none() && connected && !has_alert;
             let glyph_col = if connected { c.text } else { c.dim };
             if f.down {
                 f.gap(3.0);
@@ -960,6 +965,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     ui.p.icon(g::PHONE, r.center(12.0, 12.0), 11.0, glyph_col);
                     if has_alert {
                         ui.p.circle(r.right() - 3.0, r.y + 3.0, 3.0, c.warn);
+                    } else if live_dot {
+                        ui.p.circle(r.right() - 3.0, r.bottom() - 4.0, 2.8, c.good);
                     }
                 });
                 if let Some(b) = batt.filter(|_| st.cfg.bar.phone == PhoneShows::Percent) {
@@ -973,6 +980,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     ui.p.icon(g::PHONE, r.center(12.0, 12.0), 11.0, glyph_col);
                     if has_alert {
                         ui.p.circle(r.right() - 3.0, r.y + 3.0, 3.0, c.warn);
+                    } else if live_dot {
+                        ui.p.circle(r.right() - 3.0, r.bottom() - 4.0, 2.8, c.good);
                     }
                 });
                 if st.cfg.bar.phone == PhoneShows::Percent {

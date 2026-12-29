@@ -16,7 +16,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
-use windows::Win32::System::Registry::{RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET};
+use windows::Win32::System::Registry::{RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -67,6 +67,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Linked mobile devices discovered from Windows Cross Device / Phone Link.
+    pub phones: Vec<smooth_core::phone::LinkedPhone>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -458,6 +460,60 @@ fn paired() -> Vec<Bluetooth> {
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
     devices(all, &levels, &sound)
 }
+/// Reads linked mobile devices from Windows Cross Device metadata, sync folders, and recent DB activity.
+fn cross_devices() -> Vec<smooth_core::phone::LinkedPhone> {
+    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
+        return vec![];
+    };
+    let pkg = std::path::PathBuf::from(local_app_data).join("Packages").join("MicrosoftWindows.CrossDevice_cw5n1h2txyewy").join("LocalCache");
+    let Ok(text) = std::fs::read_to_string(pkg.join("DeviceMetadataStorage.json")) else {
+        return vec![];
+    };
+    let mut list = smooth_core::phone::parse_cross_device_json(&text);
+    if list.is_empty() {
+        return list;
+    }
+    let mob = r"Software\Microsoft\Windows\CurrentVersion\Mobility";
+    let cross_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "CrossDeviceEnabled") == Some(0);
+    let link_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "PhoneLinkEnabled") == Some(0);
+    let enabled = !(cross_off && link_off);
+    let sync_dirs: Vec<(String, String)> = std::env::var_os("USERPROFILE")
+        .and_then(|u| std::fs::read_dir(std::path::PathBuf::from(u).join("CrossDevice")).ok())
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| (e.file_name().to_string_lossy().to_string(), e.path().to_string_lossy().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let db_root = pkg.join("Indexed").join("System").join("Database");
+    let recent_window = Duration::from_secs(48 * 3600);
+    for phone in &mut list {
+        let low = phone.name.to_lowercase();
+        let prefix = format!("{low} (");
+        phone.sync_folder = sync_dirs
+            .iter()
+            .find(|(name, _)| {
+                let n = name.to_lowercase();
+                n == low || n.starts_with(&prefix)
+            })
+            .map(|(_, path)| path.clone());
+        let recent_db = !phone.id.is_empty()
+            && std::fs::read_dir(db_root.join(&phone.id)).is_ok_and(|rd| {
+                rd.flatten().any(|e| {
+                    // Ignore SQLite `-shm` sidecars touched merely on service restart.
+                    !e.file_name().to_string_lossy().ends_with("-shm")
+                        && e.metadata()
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age <= recent_window)
+                })
+            });
+        phone.connected = enabled && (phone.sync_folder.is_some() || recent_db);
+    }
+    list
+}
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery
 /// service, which it reads by itself. Nothing is asked of the device.
 fn levels() -> Result<Vec<Level>> {
@@ -703,6 +759,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 net.listed(vec![]);
             } else if devices {
                 net.listed(paired());
+            }
+            if last.is_none() || devices || matches!(cmd, Cmd::Refresh) {
+                net.phones = cross_devices();
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
