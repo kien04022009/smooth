@@ -611,6 +611,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
+            let refresh = matches!(cmd, Cmd::Refresh);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
                 Cmd::Scanned(until) => {
@@ -760,7 +761,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             } else if devices {
                 net.listed(paired());
             }
-            if last.is_none() || devices || matches!(cmd, Cmd::Refresh) {
+            if last.is_none() || devices || refresh {
                 net.phones = cross_devices();
             }
             if last.as_ref() != Some(&net) {
