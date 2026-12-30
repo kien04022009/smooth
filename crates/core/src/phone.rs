@@ -396,6 +396,7 @@ mod tests {
         assert_eq!(linked[1].name, "Pixel 9");
         assert_eq!(linked[1].battery, Some(52));
         let resolved = resolve_phones(&linked, &[]);
-        assert!(resolved[0].charging && resolved[0].battery == Some(84));
+        let s23 = resolved.iter().find(|d| d.name == "S23 FE của Kiên").unwrap();
+        assert!(s23.charging && s23.battery == Some(84));
     }
 }
