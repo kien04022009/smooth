@@ -460,58 +460,57 @@ fn paired() -> Vec<Bluetooth> {
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
     devices(all, &levels, &sound)
 }
-/// Reads linked mobile devices from Windows Cross Device metadata, sync folders, and recent DB activity.
+/// Reads linked mobile devices from Windows Cross Device metadata, sync folders, DB activity, and KDE Connect.
 fn cross_devices() -> Vec<smooth_core::phone::LinkedPhone> {
-    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
-        return vec![];
-    };
-    let pkg = std::path::PathBuf::from(local_app_data).join("Packages").join("MicrosoftWindows.CrossDevice_cw5n1h2txyewy").join("LocalCache");
-    let Ok(text) = std::fs::read_to_string(pkg.join("DeviceMetadataStorage.json")) else {
-        return vec![];
-    };
-    let mut list = smooth_core::phone::parse_cross_device_json(&text);
-    if list.is_empty() {
-        return list;
+    let mut list = vec![];
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let pkg = std::path::PathBuf::from(local_app_data).join("Packages").join("MicrosoftWindows.CrossDevice_cw5n1h2txyewy").join("LocalCache");
+        if let Ok(text) = std::fs::read_to_string(pkg.join("DeviceMetadataStorage.json")) {
+            list = smooth_core::phone::parse_cross_device_json(&text);
+            if !list.is_empty() {
+                let mob = r"Software\Microsoft\Windows\CurrentVersion\Mobility";
+                let cross_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "CrossDeviceEnabled") == Some(0);
+                let link_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "PhoneLinkEnabled") == Some(0);
+                let enabled = !(cross_off && link_off);
+                let sync_dirs: Vec<(String, String)> = std::env::var_os("USERPROFILE")
+                    .and_then(|u| std::fs::read_dir(std::path::PathBuf::from(u).join("CrossDevice")).ok())
+                    .map(|rd| {
+                        rd.flatten()
+                            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path().to_string_lossy().to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let db_root = pkg.join("Indexed").join("System").join("Database");
+                let recent_window = Duration::from_secs(48 * 3600);
+                for phone in &mut list {
+                    let low = phone.name.to_lowercase();
+                    let prefix = format!("{low} (");
+                    phone.sync_folder = sync_dirs
+                        .iter()
+                        .find(|(name, _)| {
+                            let n = name.to_lowercase();
+                            n == low || n.starts_with(&prefix)
+                        })
+                        .map(|(_, path)| path.clone());
+                    let recent_db = !phone.id.is_empty()
+                        && std::fs::read_dir(db_root.join(&phone.id)).is_ok_and(|rd| {
+                            rd.flatten().any(|e| {
+                                // Ignore SQLite `-shm` sidecars touched merely on service restart.
+                                !e.file_name().to_string_lossy().ends_with("-shm")
+                                    && e.metadata()
+                                        .and_then(|m| m.modified())
+                                        .ok()
+                                        .and_then(|t| t.elapsed().ok())
+                                        .is_some_and(|age| age <= recent_window)
+                            })
+                        });
+                    phone.connected = enabled && (phone.sync_folder.is_some() || recent_db);
+                }
+            }
+        }
     }
-    let mob = r"Software\Microsoft\Windows\CurrentVersion\Mobility";
-    let cross_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "CrossDeviceEnabled") == Some(0);
-    let link_off = crate::util::reg_u32(HKEY_CURRENT_USER, mob, "PhoneLinkEnabled") == Some(0);
-    let enabled = !(cross_off && link_off);
-    let sync_dirs: Vec<(String, String)> = std::env::var_os("USERPROFILE")
-        .and_then(|u| std::fs::read_dir(std::path::PathBuf::from(u).join("CrossDevice")).ok())
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| (e.file_name().to_string_lossy().to_string(), e.path().to_string_lossy().to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let db_root = pkg.join("Indexed").join("System").join("Database");
-    let recent_window = Duration::from_secs(48 * 3600);
-    for phone in &mut list {
-        let low = phone.name.to_lowercase();
-        let prefix = format!("{low} (");
-        phone.sync_folder = sync_dirs
-            .iter()
-            .find(|(name, _)| {
-                let n = name.to_lowercase();
-                n == low || n.starts_with(&prefix)
-            })
-            .map(|(_, path)| path.clone());
-        let recent_db = !phone.id.is_empty()
-            && std::fs::read_dir(db_root.join(&phone.id)).is_ok_and(|rd| {
-                rd.flatten().any(|e| {
-                    // Ignore SQLite `-shm` sidecars touched merely on service restart.
-                    !e.file_name().to_string_lossy().ends_with("-shm")
-                        && e.metadata()
-                            .and_then(|m| m.modified())
-                            .ok()
-                            .and_then(|t| t.elapsed().ok())
-                            .is_some_and(|age| age <= recent_window)
-                })
-            });
-        phone.connected = enabled && (phone.sync_folder.is_some() || recent_db);
-    }
+    smooth_core::phone::merge_kde_devices(&mut list, crate::kdeconnect::devices());
     list
 }
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery

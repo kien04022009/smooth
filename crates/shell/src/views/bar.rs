@@ -947,11 +947,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let dev = smooth_core::phone::pick_phone(&st.net.phones, &st.net.devices, st.phone_device);
             let connected = dev.as_ref().is_some_and(|d| d.connected);
             let batt = dev.as_ref().and_then(|d| d.battery);
+            let charging = dev.as_ref().is_some_and(|d| d.charging);
             let has_alert = st.notes.iter().any(|n| smooth_core::phone::is_phone_note(&n.app, &n.title));
             let (ring_col, fill) = match batt {
-                Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
-                Some(b) if b <= 25 => (c.warn, b as f32 / 100.0),
-                Some(b) if connected => (c.dim, b as f32 / 100.0),
+                Some(b) if b <= 15 && !charging => (c.bad, b as f32 / 100.0),
+                Some(b) if b <= 25 && !charging => (c.warn, b as f32 / 100.0),
+                Some(b) if connected || charging => (c.good, b as f32 / 100.0),
                 Some(b) => (c.track, b as f32 / 100.0),
                 None if connected => (c.good.alpha(0.75), 1.0),
                 None => (c.track, 0.0),
@@ -971,7 +972,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
                 if let Some(b) = batt.filter(|_| st.cfg.bar.phone == PhoneShows::Percent) {
                     f.gap(2.0);
-                    f.text(&smooth_core::i18n::percent(b as u32), 11.5, 600, if b <= 20 { ring_col } else { c.text });
+                    let pct_col = if charging { c.good } else if b <= 20 { ring_col } else { c.text };
+                    f.text(&smooth_core::i18n::percent(b as u32), 11.5, 600, pct_col);
                 }
                 f.gap(3.0);
             } else {
@@ -987,7 +989,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 if st.cfg.bar.phone == PhoneShows::Percent {
                     if let Some(b) = batt {
                         f.gap(7.0);
-                        f.text(&smooth_core::i18n::percent(b as u32), 12.5, 600, if b <= 20 { ring_col } else { c.dim });
+                        let pct_col = if charging { c.good } else if b <= 20 { ring_col } else { c.dim };
+                        f.text(&smooth_core::i18n::percent(b as u32), 12.5, 600, pct_col);
                     }
                 }
             }

@@ -120,17 +120,18 @@ fn phone(ui: &mut Ui, mut a: Rect) {
     let mut top_row = hq.cut_top(54.0);
     let ring_box = top_row.cut_right(52.0);
     let batt = active.as_ref().and_then(|d| d.battery);
+    let charging = active.as_ref().is_some_and(|d| d.charging);
     let (ring_col, fill) = match batt {
-        Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
-        Some(b) if b <= 25 => (c.warn, b as f32 / 100.0),
-        Some(b) if connected => (c.good, b as f32 / 100.0),
+        Some(b) if b <= 15 && !charging => (c.bad, b as f32 / 100.0),
+        Some(b) if b <= 25 && !charging => (c.warn, b as f32 / 100.0),
+        Some(b) if connected || charging => (c.good, b as f32 / 100.0),
         Some(b) => (c.track, b as f32 / 100.0),
         None if connected => (c.good, 1.0),
         None => (c.track, 0.0),
     };
     ui.p.ring(ring_box.cx(), ring_box.cy(), 21.0, 2.6, fill, ring_col, c.track);
     if let Some(b) = batt {
-        ui.center(&smooth_core::i18n::percent(b as u32), ring_box, 12.0, 600, c.text);
+        ui.center(&smooth_core::i18n::percent(b as u32), ring_box, 12.0, 600, if charging { c.good } else { c.text });
     } else if connected {
         ui.p.icon(g::LINK, ring_box, 15.0, c.good);
     } else {
@@ -280,7 +281,8 @@ fn phone(ui: &mut Ui, mut a: Rect) {
                 rq.cut_left(8.0);
                 if let Some(b) = d.battery {
                     let rb = rq.cut_right(36.0);
-                    ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, if b <= 20 { c.bad } else { c.dim });
+                    let pct_col = if d.charging { c.good } else if b <= 20 { c.bad } else { c.dim };
+                    ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, pct_col);
                 } else {
                     let tag = if d.via_cross_device { "Cross Device" } else { "BT" };
                     let rb = rq.cut_right(82.0);

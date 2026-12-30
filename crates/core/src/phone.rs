@@ -18,6 +18,7 @@ pub struct LinkedPhone {
     pub connected: bool,
     pub sync_folder: Option<String>,
     pub battery: Option<u8>,
+    pub charging: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct PhoneView {
     pub via_cross_device: bool,
     pub via_bluetooth: bool,
     pub battery: Option<u8>,
+    pub charging: bool,
     pub sync_folder: Option<String>,
     pub container: u128,
 }
@@ -117,6 +119,7 @@ pub fn parse_cross_device_json(json: &str) -> Vec<LinkedPhone> {
                 connected: false,
                 sync_folder: None,
                 battery: None,
+                charging: false,
             });
         }
     }
@@ -150,6 +153,21 @@ pub fn same_phone_name(a: &str, b: &str) -> bool {
     !ac.is_empty() && ac == bc
 }
 
+/// Merges KDE Connect phones (with live battery/charging) into the linked list.
+pub fn merge_kde_devices(linked: &mut Vec<LinkedPhone>, kde: Vec<LinkedPhone>) {
+    for k in kde {
+        if let Some(existing) = linked.iter_mut().find(|d| same_phone_name(&d.name, &k.name)) {
+            existing.connected |= k.connected;
+            if k.battery.is_some() {
+                existing.battery = k.battery;
+            }
+            existing.charging |= k.charging;
+        } else {
+            linked.push(k);
+        }
+    }
+}
+
 /// Merges Windows Cross Device phones with Bluetooth-paired phones, connected first.
 pub fn resolve_phones(linked: &[LinkedPhone], bt: &[Bluetooth]) -> Vec<PhoneView> {
     let mut out: Vec<PhoneView> = linked
@@ -161,6 +179,7 @@ pub fn resolve_phones(linked: &[LinkedPhone], bt: &[Bluetooth]) -> Vec<PhoneView
             via_cross_device: true,
             via_bluetooth: false,
             battery: lp.battery,
+            charging: lp.charging,
             sync_folder: lp.sync_folder.clone(),
             container: 0,
         })
@@ -181,6 +200,7 @@ pub fn resolve_phones(linked: &[LinkedPhone], bt: &[Bluetooth]) -> Vec<PhoneView
                 via_cross_device: false,
                 via_bluetooth: true,
                 battery: b.battery,
+                charging: false,
                 sync_folder: None,
                 container: b.container,
             });
@@ -321,8 +341,8 @@ mod tests {
     #[test]
     fn merges_cross_device_and_bluetooth_and_picks_connected_first() {
         let linked = [
-            LinkedPhone { id: "1".into(), name: "S23 FE của Kiên".into(), model: "SM-S711B".into(), os: "Android 16".into(), connected: true, sync_folder: Some(r"C:\Users\x\CrossDevice\S23 FE của Kiên".into()), battery: None },
-            LinkedPhone { id: "2".into(), name: "Tab S7 FE của Kiên".into(), model: "SM-S928B".into(), os: "Android 14".into(), connected: false, sync_folder: None, battery: None },
+            LinkedPhone { id: "1".into(), name: "S23 FE của Kiên".into(), model: "SM-S711B".into(), os: "Android 16".into(), connected: true, sync_folder: Some(r"C:\Users\x\CrossDevice\S23 FE của Kiên".into()), battery: None, charging: false },
+            LinkedPhone { id: "2".into(), name: "Tab S7 FE của Kiên".into(), model: "SM-S928B".into(), os: "Android 14".into(), connected: false, sync_folder: None, battery: None, charging: false },
         ];
         let bt_list = [bt("Galaxy Tab S7 FE", false, Some(64), DeviceKind::Phone)];
         let resolved = resolve_phones(&linked, &bt_list);
@@ -333,5 +353,49 @@ mod tests {
         assert!(resolved[1].via_cross_device && resolved[1].via_bluetooth);
         assert_eq!(resolved[1].battery, Some(64));
         assert_eq!(pick_phone(&linked, &[], 0).map(|d| d.name), Some("S23 FE của Kiên".into()));
+    }
+
+    #[test]
+    fn merges_kde_connect_battery_and_unpaired_device() {
+        let mut linked = vec![LinkedPhone {
+            id: "cross-s23".into(),
+            name: "S23 FE của Kiên".into(),
+            model: "SM-S711B".into(),
+            os: "Android 16".into(),
+            connected: false,
+            sync_folder: None,
+            battery: None,
+            charging: false,
+        }];
+        let kde = vec![
+            LinkedPhone {
+                id: "kde-s23".into(),
+                name: "Galaxy S23 FE".into(),
+                model: String::new(),
+                os: "KDE Connect".into(),
+                connected: true,
+                sync_folder: None,
+                battery: Some(84),
+                charging: true,
+            },
+            LinkedPhone {
+                id: "kde-pixel".into(),
+                name: "Pixel 9".into(),
+                model: String::new(),
+                os: "KDE Connect".into(),
+                connected: true,
+                sync_folder: None,
+                battery: Some(52),
+                charging: false,
+            },
+        ];
+        merge_kde_devices(&mut linked, kde);
+        assert_eq!(linked.len(), 2);
+        assert!(linked[0].connected && linked[0].charging);
+        assert_eq!(linked[0].battery, Some(84));
+        assert_eq!(linked[1].name, "Pixel 9");
+        assert_eq!(linked[1].battery, Some(52));
+        let resolved = resolve_phones(&linked, &[]);
+        assert!(resolved[0].charging && resolved[0].battery == Some(84));
     }
 }
