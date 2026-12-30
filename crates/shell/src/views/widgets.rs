@@ -94,12 +94,21 @@ fn phone(ui: &mut Ui, mut a: Rect) {
     let phones = resolve_phones(&st.net.phones, &st.net.devices);
     let active = pick_phone(&st.net.phones, &st.net.devices, st.phone_device);
     let connected = active.as_ref().is_some_and(|d| d.connected);
+    let charging = active.as_ref().is_some_and(|d| d.charging);
     let alerts: Vec<_> = st.notes.iter().filter(|n| is_phone_note(&n.app, &n.title)).collect();
 
     // Header
     ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::REFRESH, tr("Refresh"), Act::PhoneRefresh);
     let mut head = rect(a.x, a.y, a.w - 34.0, a.h);
-    let status = if connected { tr("Connected") } else { tr("Offline") };
+    let status_owned;
+    let status = if connected && charging {
+        status_owned = format!("{} · {}", tr("Connected"), tr("Charging"));
+        status_owned.as_str()
+    } else if connected {
+        tr("Connected")
+    } else {
+        tr("Offline")
+    };
     title(ui, &mut head, tr("Phone Link"), status);
     a = rect(a.x, head.y, a.w, head.h);
     a.cut_top(2.0);
@@ -120,18 +129,21 @@ fn phone(ui: &mut Ui, mut a: Rect) {
     let mut top_row = hq.cut_top(54.0);
     let ring_box = top_row.cut_right(52.0);
     let batt = active.as_ref().and_then(|d| d.battery);
-    let charging = active.as_ref().is_some_and(|d| d.charging);
     let (ring_col, fill) = match batt {
-        Some(b) if b <= 15 && !charging => (c.bad, b as f32 / 100.0),
-        Some(b) if b <= 25 && !charging => (c.warn, b as f32 / 100.0),
-        Some(b) if connected || charging => (c.good, b as f32 / 100.0),
-        Some(b) => (c.track, b as f32 / 100.0),
+        Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
+        Some(b) if b <= 20 => (c.warn, b as f32 / 100.0),
+        Some(b) => (c.good, b as f32 / 100.0),
         None if connected => (c.good, 1.0),
         None => (c.track, 0.0),
     };
     ui.p.ring(ring_box.cx(), ring_box.cy(), 21.0, 2.6, fill, ring_col, c.track);
     if let Some(b) = batt {
-        ui.center(&smooth_core::i18n::percent(b as u32), ring_box, 12.0, 600, if charging { c.good } else { c.text });
+        if charging {
+            ui.p.icon(g::BOLT, ring_box.offset(0.0, -7.5), 10.0, c.good);
+            ui.center(&smooth_core::i18n::percent(b as u32), ring_box.offset(0.0, 6.5), 11.0, 600, ring_col);
+        } else {
+            ui.center(&smooth_core::i18n::percent(b as u32), ring_box, 12.0, 600, ring_col);
+        }
     } else if connected {
         ui.p.icon(g::LINK, ring_box, 15.0, c.good);
     } else {
@@ -280,9 +292,13 @@ fn phone(ui: &mut Ui, mut a: Rect) {
                 ui.p.icon(g::PHONE, rq.cut_left(20.0), 14.0, if d.connected { c.accent } else { c.dim });
                 rq.cut_left(8.0);
                 if let Some(b) = d.battery {
+                    let pct_col = if b <= 15 { c.bad } else if b <= 20 { c.warn } else { c.good };
                     let rb = rq.cut_right(36.0);
-                    let pct_col = if d.charging { c.good } else if b <= 20 { c.bad } else { c.dim };
                     ui.right(&smooth_core::i18n::percent(b as u32), rb, 12.0, 600, pct_col);
+                    if d.charging {
+                        let rb_bolt = rq.cut_right(14.0);
+                        ui.p.icon(g::BOLT, rb_bolt, 11.5, c.good);
+                    }
                 } else {
                     let tag = if d.via_cross_device { "Cross Device" } else { "BT" };
                     let rb = rq.cut_right(82.0);

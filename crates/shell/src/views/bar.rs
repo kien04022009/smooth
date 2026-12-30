@@ -237,6 +237,9 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 if let Some(b) = d.battery {
                     parts.push(smooth_core::i18n::percent(b as u32));
                 }
+                if d.charging {
+                    parts.push(tr("Charging").into());
+                }
             } else {
                 parts.push(tr("Phone Link").into());
                 parts.push(tr("Offline").into());
@@ -950,10 +953,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let charging = dev.as_ref().is_some_and(|d| d.charging);
             let has_alert = st.notes.iter().any(|n| smooth_core::phone::is_phone_note(&n.app, &n.title));
             let (ring_col, fill) = match batt {
-                Some(b) if b <= 15 && !charging => (c.bad, b as f32 / 100.0),
-                Some(b) if b <= 25 && !charging => (c.warn, b as f32 / 100.0),
-                Some(b) if connected || charging => (c.good, b as f32 / 100.0),
-                Some(b) => (c.track, b as f32 / 100.0),
+                Some(b) if b <= 15 => (c.bad, b as f32 / 100.0),
+                Some(b) if b <= 20 => (c.warn, b as f32 / 100.0),
+                Some(b) => (c.good, b as f32 / 100.0),
                 None if connected => (c.good.alpha(0.75), 1.0),
                 None => (c.track, 0.0),
             };
@@ -970,10 +972,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.circle(r.right() - 3.0, r.bottom() - 4.0, 2.8, c.good);
                     }
                 });
+                if charging {
+                    f.gap(1.0);
+                    f.add(11.0, |ui, r| ui.p.icon(g::BOLT, r, 10.5, c.good));
+                }
                 if let Some(b) = batt.filter(|_| st.cfg.bar.phone == PhoneShows::Percent) {
-                    f.gap(2.0);
-                    let pct_col = if charging { c.good } else if b <= 20 { ring_col } else { c.text };
-                    f.text(&smooth_core::i18n::percent(b as u32), 11.5, 600, pct_col);
+                    f.gap(1.0);
+                    f.text(&smooth_core::i18n::percent(b as u32), 11.5, 600, ring_col);
                 }
                 f.gap(3.0);
             } else {
@@ -986,11 +991,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.circle(r.right() - 3.0, r.bottom() - 4.0, 2.8, c.good);
                     }
                 });
+                if charging {
+                    f.gap(4.0);
+                    f.icon(g::BOLT, 11.5, c.good);
+                }
                 if st.cfg.bar.phone == PhoneShows::Percent {
                     if let Some(b) = batt {
-                        f.gap(7.0);
-                        let pct_col = if charging { c.good } else if b <= 20 { ring_col } else { c.dim };
-                        f.text(&smooth_core::i18n::percent(b as u32), 12.5, 600, pct_col);
+                        f.gap(if charging { 1.0 } else { 6.0 });
+                        f.text(&smooth_core::i18n::percent(b as u32), 12.5, 600, ring_col);
                     }
                 }
             }
